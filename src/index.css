@@ -1,25 +1,41 @@
 :root {
     --bg: #fff;
     --primary: #818cf8;
+    --onprimary: #fff;
+
     --secondary: #c084fc;
+    --onsecondary: #08060d;
 
     --text: #6b6375;
     --text-h: #08060d;
+
     --border: #e5e4e7;
     --code-bg: #f4f3ec;
+
     --accent: #aa3bff;
+    --onaccent: #fff;
+
     --accent-bg: rgba(170, 59, 255, 0.1);
     --accent-border: rgba(170, 59, 255, 0.5);
+
+    --surface: #fff;
+    --onsurface: #08060d;
+
+    --surface-variant: #f4f3f7;
+    --onsurface-variant: #6b6375;
+
     --social-bg: rgba(244, 243, 236, 0.5);
+
     --shadow:
         rgba(0, 0, 0, 0.1) 0 10px 15px -3px,
         rgba(0, 0, 0, 0.05) 0 4px 6px -2px;
 
+
+
     --sans: system-ui, 'Segoe UI', Roboto, sans-serif;
     --heading: system-ui, 'Segoe UI', Roboto, sans-serif;
     --mono: ui-monospace, Consolas, monospace;
-
-    font: 18px/145% var(--sans);
+    font: 1em var(--sans);
     letter-spacing: 0.18px;
     color-scheme: light dark;
     color: var(--text);
@@ -44,12 +60,36 @@
         --shadow:
             rgba(0, 0, 0, 0.4) 0 10px 15px -3px,
             rgba(0, 0, 0, 0.25) 0 4px 6px -2px;
+
+        --onprimary: #f3f4f6;
+        --onsecondary: #f3f4f6;
+
+        --onaccent: #16171d;
+
+        --surface: #1f2028;
+        --onsurface: #f3f4f6;
+
+        --surface-variant: #252738;
+        --onsurface-variant: #9ca3af;
     }
 }
 
 #root {
     height: 100%;
     width: 100%;
+}
+
+button {
+    padding: .5em;
+    margin: .1em;
+    font-size: 1em;
+    background-color: var(--primary);
+    border: none;
+    cursor: pointer;
+}
+
+.active {
+    border: solid .2em var(--onprimary);
 }
 
 body,

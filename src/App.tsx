@@ -381,31 +381,17 @@ function App() {
     }
   }, [])
 
-  const btn = (active: boolean): React.CSSProperties => ({
-    padding: '6px 12px',
-    border: '1px solid #8a97a6',
-    borderRadius: 6,
-    background: active ? '#2f6fdb' : 'rgba(255,255,255,0.9)',
-    color: active ? '#fff' : '#1c2733',
-    cursor: 'pointer',
-    font: 'inherit',
-    fontSize: 13,
-  })
-
   return (
     <div className="app">
       <NavBar></NavBar>
       <div className="panel3d" ref={mountRef} style={{ position: 'relative' }}>
-        <div style={{ position: 'absolute', top: 10, left: 10, display: 'flex', gap: 6, zIndex: 1 }}>
-          <button style={btn(tool === 'move')} onClick={() => apiRef.current?.setTool('move')}>
+        <div style={{ position: 'absolute', top: '.5em', right: '.5em', display: 'flex', gap: 6, zIndex: 1 }}>
+          <button className={tool === 'move' ? 'active' : ''} onClick={() => apiRef.current?.setTool('move')}>
             Move (G)
           </button>
-          <button style={btn(tool === 'rotate')} onClick={() => apiRef.current?.setTool('rotate')}>
+          <button className={tool === 'rotate' ? 'active' : ''} onClick={() => apiRef.current?.setTool('rotate')}>
             Rotate (R)
           </button>
-          <span style={{ alignSelf: 'center', fontSize: 12, color: '#445', marginLeft: 6 }}>
-            {hasSelection ? 'Drag an arrow · Esc to deselect' : 'Click the cube to select'}
-          </span>
         </div>
       </div>
     </div>

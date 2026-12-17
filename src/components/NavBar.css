@@ -6,7 +6,7 @@
     justify-content: flex-start;
     align-items: center;
     gap: 40px;
-    padding: 15px 40px;
+    padding: .5em 1.5em;
     background-color: var(--primary);
 }
 
