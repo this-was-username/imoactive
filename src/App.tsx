@@ -26,7 +26,7 @@ const rayLineParam = (ray: THREE.Ray, p0: THREE.Vector3, dir: THREE.Vector3) => 
 
 function App() {
   const mountRef = useRef<HTMLDivElement>(null)
-  const apiRef = useRef<{ setTool: (t: Tool) => void } | null>(null)
+  const apiRef = useRef<{ setTool: (t: Tool) => void; addBox: () => void } | null>(null)
   const [tool, setToolState] = useState<Tool>('move')
   const [hasSelection, setHasSelection] = useState(false)
 
@@ -56,23 +56,30 @@ function App() {
     gridMaterial.opacity = 0.6
     scene.add(grid)
 
+    // Shared geometry / material / edges for every box
     const geometry = new THREE.BoxGeometry(1.8, 1.8, 1.8)
     const material = new THREE.MeshStandardMaterial({ color: 0x2f6fdb, roughness: 0.45 })
-    const box = new THREE.Mesh(geometry, material)
-    box.position.y = 0.9
-    box.rotation.y = rad(35)
-    scene.add(box)
-
-    // Selection outline (child of the box so it follows every transform)
     const edgesGeometry = new THREE.EdgesGeometry(geometry)
     const edgesMaterial = new THREE.LineBasicMaterial({ color: 0xffc400 })
-    const outline = new THREE.LineSegments(edgesGeometry, edgesMaterial)
-    outline.scale.setScalar(1.003)
-    outline.visible = false
-    box.add(outline)
+
+    const boxes: THREE.Mesh[] = []
+    let selectedBox: THREE.Mesh | null = null
+
+    const createBox = (pos: THREE.Vector3) => {
+      const m = new THREE.Mesh(geometry, material)
+      m.position.copy(pos)
+      // Selection outline (child of the box so it follows every transform)
+      const outline = new THREE.LineSegments(edgesGeometry, edgesMaterial)
+      outline.scale.setScalar(1.003)
+      outline.visible = false
+      m.add(outline) // children[0] is always the outline
+      scene.add(m)
+      boxes.push(m)
+      return m
+    }
+    createBox(new THREE.Vector3(0, 0.9, 0)).rotation.y = rad(35)
 
     //  selection  
-    let selected = false
     let tool: Tool = 'move'
     let gizmo: THREE.Group | null = null
 
@@ -99,7 +106,7 @@ function App() {
 
     const buildGizmo = () => {
       disposeGizmo()
-      if (!selected) return
+      if (!selectedBox) return
       const g = new THREE.Group()
 
         ; (Object.keys(AXES) as AxisName[]).forEach((name) => {
@@ -140,15 +147,16 @@ function App() {
           g.add(part)
         })
 
-      g.position.copy(box.position)
+      g.position.copy(selectedBox.position)
       gizmo = g
       scene.add(g)
     }
 
-    const setSelected = (v: boolean) => {
-      selected = v
-      outline.visible = v
-      setHasSelection(v)
+    const setSelected = (m: THREE.Mesh | null) => {
+      if (selectedBox) selectedBox.children[0].visible = false
+      selectedBox = m
+      if (m) m.children[0].visible = true
+      setHasSelection(!!m)
       buildGizmo()
     }
 
@@ -157,7 +165,15 @@ function App() {
       setToolState(t)
       buildGizmo()
     }
-    apiRef.current = { setTool }
+
+    // Spawn a new box in front of the camera, on the ground, and select it
+    const addBox = () => {
+      const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion)
+      const pos = camera.position.clone().addScaledVector(dir, 6)
+      pos.y = 0.9
+      setSelected(createBox(pos))
+    }
+    apiRef.current = { setTool, addBox }
 
     //  camera 
     const look = { yaw: 0, pitch: -0.25 }
@@ -189,7 +205,8 @@ function App() {
       if (e.ctrlKey || e.metaKey) return
       if (e.code === 'KeyG') return setTool('move')
       if (e.code === 'KeyR') return setTool('rotate')
-      if (e.code === 'Escape') return setSelected(false)
+      if (e.code === 'KeyA' && e.shiftKey) return addBox()
+      if (e.code === 'Escape') return setSelected(null)
       if (!actionKeys.has(e.code)) return
       keys.add(e.code)
       e.preventDefault()
@@ -234,22 +251,22 @@ function App() {
         const ray = castFrom(e)
 
         // 1) gizmo handle?
-        if (gizmo) {
+        if (gizmo && selectedBox) {
           const hit = raycaster.intersectObjects(gizmo.children, true)[0]
           if (hit) {
             dragAxis = hit.object.userData.axis as AxisName
             const dir = AXES[dragAxis].dir
             if (tool === 'move') {
-              const t = rayLineParam(ray, box.position, dir)
+              const t = rayLineParam(ray, selectedBox.position, dir)
               if (t !== null) {
                 moveStartT = t
-                moveStartPos.copy(box.position)
+                moveStartPos.copy(selectedBox.position)
                 mode = 'gizmo'
               }
             } else {
-              rotPlane.setFromNormalAndCoplanarPoint(dir, box.position)
+              rotPlane.setFromNormalAndCoplanarPoint(dir, selectedBox.position)
               if (ray.intersectPlane(rotPlane, tmp)) {
-                rotPrev.copy(tmp).sub(box.position)
+                rotPrev.copy(tmp).sub(selectedBox.position)
                 mode = 'gizmo'
               }
             }
@@ -277,17 +294,18 @@ function App() {
       lastY = e.clientY
 
       if (mode === 'gizmo') {
+        if (!selectedBox) return
         const ray = castFrom(e)
         const dir = AXES[dragAxis].dir
         if (tool === 'move') {
           const t = rayLineParam(ray, moveStartPos, dir)
           if (t !== null) {
-            box.position.copy(moveStartPos).addScaledVector(dir, t - moveStartT)
+            selectedBox.position.copy(moveStartPos).addScaledVector(dir, t - moveStartT)
           }
         } else if (ray.intersectPlane(rotPlane, tmp)) {
-          tmp.sub(box.position)
+          tmp.sub(selectedBox.position)
           const angle = Math.atan2(tmp2.crossVectors(rotPrev, tmp).dot(dir), rotPrev.dot(tmp))
-          box.rotateOnWorldAxis(dir, angle)
+          selectedBox.rotateOnWorldAxis(dir, angle)
           rotPrev.copy(tmp)
         }
         return
@@ -311,7 +329,8 @@ function App() {
       // a click (no real drag) selects / deselects
       if (mode === 'look' && dragDistance < 4) {
         castFrom(e)
-        setSelected(raycaster.intersectObject(box, false).length > 0)
+        const hit = raycaster.intersectObjects(boxes, false)[0]
+        setSelected(hit ? (hit.object as THREE.Mesh) : null)
       }
       mode = null
       dom.style.cursor = e.altKey ? 'move' : 'grab'
@@ -350,9 +369,9 @@ function App() {
       }
 
       // keep the gizmo on the object and a constant size on screen
-      if (gizmo) {
-        gizmo.position.copy(box.position)
-        gizmo.scale.setScalar(Math.max(0.3, camera.position.distanceTo(box.position) * 0.1))
+      if (gizmo && selectedBox) {
+        gizmo.position.copy(selectedBox.position)
+        gizmo.scale.setScalar(Math.max(0.3, camera.position.distanceTo(selectedBox.position) * 0.1))
       }
 
       renderer.render(scene, camera)
@@ -370,6 +389,7 @@ function App() {
       dom.removeEventListener('pointerup', onPointerUp)
       dom.removeEventListener('pointercancel', onPointerCancel)
       disposeGizmo()
+      scene.remove(...boxes)
       edgesGeometry.dispose()
       edgesMaterial.dispose()
       geometry.dispose()
@@ -386,6 +406,7 @@ function App() {
       <NavBar></NavBar>
       <div className="panel3d" ref={mountRef} style={{ position: 'relative' }}>
         <div style={{ position: 'absolute', top: '.5em', right: '.5em', display: 'flex', gap: 6, zIndex: 1 }}>
+          <button onClick={() => apiRef.current?.addBox()}>Add Box (⇧A)</button>
           <button className={tool === 'move' ? 'active' : ''} onClick={() => apiRef.current?.setTool('move')}>
             Move (G)
           </button>
