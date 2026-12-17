@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import './App.css'
+import NavBar from './components/NavBar'
 
 type Mode = 'look' | 'pan' | null
 
@@ -169,6 +170,7 @@ function App() {
 
   return (
     <div className="app">
+      <NavBar></NavBar>
       <div className="panel3d" ref={mountRef} />
     </div>
   )
