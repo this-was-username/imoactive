@@ -1,12 +1,34 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import './App.css'
 import NavBar from './components/NavBar'
 
-type Mode = 'look' | 'pan' | null
+type Mode = 'look' | 'pan' | 'gizmo' | null
+type Tool = 'move' | 'rotate'
+type AxisName = 'x' | 'y' | 'z'
+
+const AXES: Record<AxisName, { dir: THREE.Vector3; color: number }> = {
+  x: { dir: new THREE.Vector3(1, 0, 0), color: 0xe5484d },
+  y: { dir: new THREE.Vector3(0, 1, 0), color: 0x30a46c },
+  z: { dir: new THREE.Vector3(0, 0, 1), color: 0x3e63dd },
+}
+
+// Parameter t of the point on line (p0 + t*dir) closest to the ray.
+const rayLineParam = (ray: THREE.Ray, p0: THREE.Vector3, dir: THREE.Vector3) => {
+  const r = new THREE.Vector3().subVectors(ray.origin, p0)
+  const b = ray.direction.dot(dir)
+  const d = ray.direction.dot(r)
+  const e = dir.dot(r)
+  const denom = 1 - b * b
+  if (Math.abs(denom) < 1e-6) return null
+  return (e - b * d) / denom
+}
 
 function App() {
   const mountRef = useRef<HTMLDivElement>(null)
+  const apiRef = useRef<{ setTool: (t: Tool) => void } | null>(null)
+  const [tool, setToolState] = useState<Tool>('move')
+  const [hasSelection, setHasSelection] = useState(false)
 
   useEffect(() => {
     const mount = mountRef.current
@@ -41,6 +63,103 @@ function App() {
     box.rotation.y = rad(35)
     scene.add(box)
 
+    // Selection outline (child of the box so it follows every transform)
+    const edgesGeometry = new THREE.EdgesGeometry(geometry)
+    const edgesMaterial = new THREE.LineBasicMaterial({ color: 0xffc400 })
+    const outline = new THREE.LineSegments(edgesGeometry, edgesMaterial)
+    outline.scale.setScalar(1.003)
+    outline.visible = false
+    box.add(outline)
+
+    //  selection  
+    let selected = false
+    let tool: Tool = 'move'
+    let gizmo: THREE.Group | null = null
+
+    const disposeGizmo = () => {
+      if (!gizmo) return
+      scene.remove(gizmo)
+      gizmo.traverse((o) => {
+        if (o instanceof THREE.Mesh) {
+          o.geometry.dispose()
+            ; (o.material as THREE.Material).dispose()
+        }
+      })
+      gizmo = null
+    }
+
+    const gizmoMat = (color: number) =>
+      new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true })
+
+    const tagMesh = (m: THREE.Mesh, axis: AxisName) => {
+      m.userData.axis = axis
+      m.renderOrder = 999
+      return m
+    }
+
+    const buildGizmo = () => {
+      disposeGizmo()
+      if (!selected) return
+      const g = new THREE.Group()
+
+        ; (Object.keys(AXES) as AxisName[]).forEach((name) => {
+          const { color } = AXES[name]
+          const part = new THREE.Group()
+
+          if (tool === 'move') {
+            // arrow: shaft + cone, pointing along +Y then oriented to the axis
+            const shaft = tagMesh(
+              new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 1.6, 12), gizmoMat(color)),
+              name,
+            )
+            shaft.position.y = 0.8
+            const cone = tagMesh(
+              new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.4, 16), gizmoMat(color)),
+              name,
+            )
+            cone.position.y = 1.8
+            part.add(shaft, cone)
+            if (name === 'x') part.rotation.z = -Math.PI / 2
+            if (name === 'z') part.rotation.x = Math.PI / 2
+          } else {
+            // ring + arrowhead tangent to it
+            const R = 1.6
+            const ring = tagMesh(
+              new THREE.Mesh(new THREE.TorusGeometry(R, 0.045, 10, 72), gizmoMat(color)),
+              name,
+            )
+            const head = tagMesh(
+              new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.38, 16), gizmoMat(color)),
+              name,
+            )
+            head.position.set(R, 0, 0) // tangent at angle 0 is +Y, same as cone's default
+            part.add(ring, head)
+            if (name === 'x') part.rotation.y = Math.PI / 2
+            if (name === 'y') part.rotation.x = Math.PI / 2
+          }
+          g.add(part)
+        })
+
+      g.position.copy(box.position)
+      gizmo = g
+      scene.add(g)
+    }
+
+    const setSelected = (v: boolean) => {
+      selected = v
+      outline.visible = v
+      setHasSelection(v)
+      buildGizmo()
+    }
+
+    const setTool = (t: Tool) => {
+      tool = t
+      setToolState(t)
+      buildGizmo()
+    }
+    apiRef.current = { setTool }
+
+    //  camera 
     const look = { yaw: 0, pitch: -0.25 }
     camera.position.set(0, 3, 8)
     camera.rotation.order = 'YXZ'
@@ -59,37 +178,92 @@ function App() {
     resizeObserver.observe(dom)
     resize()
 
+    //  keyboard 
     const keys = new Set<string>()
     const actionKeys = new Set([
-      'KeyW', 'KeyS', 'KeyA', 'KeyD', 'KeyE', 'Space', 'KeyQ',
+      'KeyW', 'KeyS', 'KeyA', 'KeyD', 'KeyE', 'KeyC', 'Space', 'KeyQ',
       'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
     ])
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Alt') e.preventDefault()
-      if (!actionKeys.has(e.code) || e.ctrlKey || e.metaKey) return
+      if (e.ctrlKey || e.metaKey) return
+      if (e.code === 'KeyG') return setTool('move')
+      if (e.code === 'KeyR') return setTool('rotate')
+      if (e.code === 'Escape') return setSelected(false)
+      if (!actionKeys.has(e.code)) return
       keys.add(e.code)
       e.preventDefault()
     }
     const onKeyUp = (e: KeyboardEvent) => {
       keys.delete(e.code)
     }
-    const held = (...codes: string[]) => codes.some((c) => keys.has(c));
+    const held = (...codes: string[]) => codes.some((c) => keys.has(c))
     const onBlur = () => keys.clear()
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('keyup', onKeyUp)
     window.addEventListener('blur', onBlur)
 
+    //  pointer 
     let mode: Mode = null
     let lastX = 0
     let lastY = 0
+    let dragDistance = 0
     const axis = new THREE.Vector3()
 
+    const raycaster = new THREE.Raycaster()
+    const ndc = new THREE.Vector2()
+    const castFrom = (e: PointerEvent) => {
+      const r = dom.getBoundingClientRect()
+      ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1)
+      camera.updateMatrixWorld()
+      raycaster.setFromCamera(ndc, camera)
+      return raycaster.ray
+    }
+    let dragAxis: AxisName = 'x'
+    let moveStartT = 0
+    const moveStartPos = new THREE.Vector3()
+    const rotPlane = new THREE.Plane()
+    const rotPrev = new THREE.Vector3()
+    const tmp = new THREE.Vector3()
+    const tmp2 = new THREE.Vector3()
+
     const onPointerDown = (e: PointerEvent) => {
-      mode = e.altKey ? 'pan' : 'look'
+      if (e.altKey) {
+        mode = 'pan'
+      } else {
+        const ray = castFrom(e)
+
+        // 1) gizmo handle?
+        if (gizmo) {
+          const hit = raycaster.intersectObjects(gizmo.children, true)[0]
+          if (hit) {
+            dragAxis = hit.object.userData.axis as AxisName
+            const dir = AXES[dragAxis].dir
+            if (tool === 'move') {
+              const t = rayLineParam(ray, box.position, dir)
+              if (t !== null) {
+                moveStartT = t
+                moveStartPos.copy(box.position)
+                mode = 'gizmo'
+              }
+            } else {
+              rotPlane.setFromNormalAndCoplanarPoint(dir, box.position)
+              if (ray.intersectPlane(rotPlane, tmp)) {
+                rotPrev.copy(tmp).sub(box.position)
+                mode = 'gizmo'
+              }
+            }
+          }
+        }
+        if (mode !== 'gizmo') {
+          mode = 'look'
+          dragDistance = 0
+        }
+      }
       lastX = e.clientX
       lastY = e.clientY
       dom.setPointerCapture(e.pointerId)
-      dom.style.cursor = mode === 'pan' ? 'move' : 'grabbing'
+      dom.style.cursor = mode === 'pan' ? 'move' : mode === 'gizmo' ? 'pointer' : 'grabbing'
     }
 
     const onPointerMove = (e: PointerEvent) => {
@@ -101,6 +275,25 @@ function App() {
       const dy = e.clientY - lastY
       lastX = e.clientX
       lastY = e.clientY
+
+      if (mode === 'gizmo') {
+        const ray = castFrom(e)
+        const dir = AXES[dragAxis].dir
+        if (tool === 'move') {
+          const t = rayLineParam(ray, moveStartPos, dir)
+          if (t !== null) {
+            box.position.copy(moveStartPos).addScaledVector(dir, t - moveStartT)
+          }
+        } else if (ray.intersectPlane(rotPlane, tmp)) {
+          tmp.sub(box.position)
+          const angle = Math.atan2(tmp2.crossVectors(rotPrev, tmp).dot(dir), rotPrev.dot(tmp))
+          box.rotateOnWorldAxis(dir, angle)
+          rotPrev.copy(tmp)
+        }
+        return
+      }
+
+      dragDistance += Math.abs(dx) + Math.abs(dy)
 
       if (mode === 'look') {
         look.yaw -= dx * 0.008
@@ -114,15 +307,25 @@ function App() {
       }
     }
 
-    const endDrag = (e: PointerEvent) => {
+    const onPointerUp = (e: PointerEvent) => {
+      // a click (no real drag) selects / deselects
+      if (mode === 'look' && dragDistance < 4) {
+        castFrom(e)
+        setSelected(raycaster.intersectObject(box, false).length > 0)
+      }
+      mode = null
+      dom.style.cursor = e.altKey ? 'move' : 'grab'
+    }
+
+    const onPointerCancel = (e: PointerEvent) => {
       mode = null
       dom.style.cursor = e.altKey ? 'move' : 'grab'
     }
 
     dom.addEventListener('pointerdown', onPointerDown)
     dom.addEventListener('pointermove', onPointerMove)
-    dom.addEventListener('pointerup', endDrag)
-    dom.addEventListener('pointercancel', endDrag)
+    dom.addEventListener('pointerup', onPointerUp)
+    dom.addEventListener('pointercancel', onPointerCancel)
 
     let last = performance.now()
     const speed = 4
@@ -133,7 +336,7 @@ function App() {
 
       if (keys.size) {
         const ix = (held('KeyD', 'ArrowRight') ? 1 : 0) - (held('KeyA', 'ArrowLeft') ? 1 : 0)
-        const iy = (held('KeyE', 'Space', 'ArrowUp') ? 1 : 0) - (held('KeyQ', 'ArrowDown') ? 1 : 0)
+        const iy = (held('KeyE', 'Space', 'ArrowUp') ? 1 : 0) - (held('KeyQ', 'KeyC', 'ArrowDown') ? 1 : 0)
         const iz = (held('KeyW') ? 1 : 0) - (held('KeyS') ? 1 : 0)
         const len = Math.hypot(ix, iy, iz)
         if (len > 0) {
@@ -146,10 +349,17 @@ function App() {
         }
       }
 
+      // keep the gizmo on the object and a constant size on screen
+      if (gizmo) {
+        gizmo.position.copy(box.position)
+        gizmo.scale.setScalar(Math.max(0.3, camera.position.distanceTo(box.position) * 0.1))
+      }
+
       renderer.render(scene, camera)
     })
 
     return () => {
+      apiRef.current = null
       renderer.setAnimationLoop(null)
       resizeObserver.disconnect()
       window.removeEventListener('keydown', onKeyDown)
@@ -157,8 +367,11 @@ function App() {
       window.removeEventListener('blur', onBlur)
       dom.removeEventListener('pointerdown', onPointerDown)
       dom.removeEventListener('pointermove', onPointerMove)
-      dom.removeEventListener('pointerup', endDrag)
-      dom.removeEventListener('pointercancel', endDrag)
+      dom.removeEventListener('pointerup', onPointerUp)
+      dom.removeEventListener('pointercancel', onPointerCancel)
+      disposeGizmo()
+      edgesGeometry.dispose()
+      edgesMaterial.dispose()
       geometry.dispose()
       material.dispose()
       grid.geometry.dispose()
@@ -168,10 +381,33 @@ function App() {
     }
   }, [])
 
+  const btn = (active: boolean): React.CSSProperties => ({
+    padding: '6px 12px',
+    border: '1px solid #8a97a6',
+    borderRadius: 6,
+    background: active ? '#2f6fdb' : 'rgba(255,255,255,0.9)',
+    color: active ? '#fff' : '#1c2733',
+    cursor: 'pointer',
+    font: 'inherit',
+    fontSize: 13,
+  })
+
   return (
     <div className="app">
       <NavBar></NavBar>
-      <div className="panel3d" ref={mountRef} />
+      <div className="panel3d" ref={mountRef} style={{ position: 'relative' }}>
+        <div style={{ position: 'absolute', top: 10, left: 10, display: 'flex', gap: 6, zIndex: 1 }}>
+          <button style={btn(tool === 'move')} onClick={() => apiRef.current?.setTool('move')}>
+            Move (G)
+          </button>
+          <button style={btn(tool === 'rotate')} onClick={() => apiRef.current?.setTool('rotate')}>
+            Rotate (R)
+          </button>
+          <span style={{ alignSelf: 'center', fontSize: 12, color: '#445', marginLeft: 6 }}>
+            {hasSelection ? 'Drag an arrow · Esc to deselect' : 'Click the cube to select'}
+          </span>
+        </div>
+      </div>
     </div>
   )
 }
