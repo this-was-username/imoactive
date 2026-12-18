@@ -2,14 +2,3 @@
   width: 100%;
   height: 100%;
 }
-
-.panel3d {
-  width: 100%;
-  height: 100%;
-}
-
-.panel3d canvas {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
